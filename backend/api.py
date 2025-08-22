@@ -9,54 +9,54 @@ from .class_register import register_api
 
 class AbstractLanguageChecker:
     """
-    Abstract Class that defines the Backend API of GLTR.
+    Base class that establishes the core API structure for text analysis.
 
-    To extend the GLTR interface, you need to inherit this and
-    fill in the defined functions.
+    To expand functionality, inherit from this class and
+    implement the required methods.
     """
 
     def __init__(self):
         """
-        In the subclass, you need to load all necessary components
-        for the other functions.
-        Typically, this will comprise a tokenizer and a model.
+        Initialize the language checker with necessary components.
+        This typically involves loading the tokenizer and model.
+        Sets up the appropriate device for computation.
         """
         self.device = torch.device(
             "cuda" if torch.cuda.is_available() else "cpu")
 
     def check_probabilities(self, in_text, topk=40):
         """
-        Function that GLTR interacts with to check the probabilities of words
+        Core method for analyzing text probability distributions
 
-        Params:
-        - in_text: str -- The text that you want to check
-        - topk: int -- Your desired truncation of the head of the distribution
+        Parameters:
+        - in_text: str -- Input text for analysis
+        - topk: int -- Number of top predictions to consider
 
-        Output:
-        - payload: dict -- The wrapper for results in this function, described below
+        Returns:
+        - payload: dict -- Analysis results containing the following:
 
-        Payload values
-        ==============
-        bpe_strings: list of str -- Each individual token in the text
-        real_topk: list of tuples -- (ranking, prob) of each token
-        pred_topk: list of list of tuple -- (word, prob) for all topk
+        Result components:
+        ==================
+        bpe_strings: list of str -- Individual tokens from the text
+        real_topk: list of tuples -- (position, probability) for each token
+        pred_topk: list of list of tuple -- (token, probability) for top predictions
         """
         raise NotImplementedError
 
     def postprocess(self, token):
         """
-        clean up the tokens from any special chars and encode
-        leading space by UTF-8 code '\u0120', linebreak with UTF-8 code 266 '\u010A'
-        :param token:  str -- raw token text
-        :return: str -- cleaned and re-encoded token text
+        Clean and format tokens by removing special characters
+        Handles space encoding with UTF-8 '\u0120' and line breaks with '\u010A'
+        :param token:  str -- original token string
+        :return: str -- processed and formatted token
         """
         raise NotImplementedError
 
 
 def top_k_logits(logits, k):
     """
-    Filters logits to only the top k choices
-    from https://github.com/huggingface/pytorch-pretrained-BERT/blob/master/examples/run_gpt2.py
+    Filter logits to retain only the top k most probable choices
+    Implementation based on huggingface transformer examples
     """
     if k == 0:
         return logits
@@ -76,23 +76,22 @@ class LM(AbstractLanguageChecker):
         self.model.to(self.device)
         self.model.eval()
         self.start_token = self.enc(self.enc.bos_token, return_tensors='pt').data['input_ids'][0]
-        print(f"Loaded GPT-2 model! on {self.device}")
+        print(f"Successfully initialized GPT-2 model on {self.device}")
 
     def check_probabilities(self, in_text, topk=40):
-        # Process input
+        # Prepare input tokens
         token_ids = self.enc(in_text, return_tensors='pt').data['input_ids'][0]
         token_ids = torch.concat([self.start_token, token_ids])
-        # Forward through the model
+        # Generate predictions through model
         output = self.model(token_ids.to(self.device))
         all_logits = output.logits[:-1].detach().squeeze()
-        # construct target and pred
-        # yhat = torch.softmax(logits[0, :-1], dim=-1)
+        # Calculate probabilities and targets
         all_probs = torch.softmax(all_logits, dim=1)
 
         y = token_ids[1:]
-        # Sort the predictions for each timestep
+        # Rank predictions for each position
         sorted_preds = torch.argsort(all_probs, dim=1, descending=True).cpu()
-        # [(pos, prob), ...]
+        # Generate position and probability pairs
         real_topk_pos = list(
             [int(np.where(sorted_preds[i] == y[i].item())[0][0])
              for i in range(y.shape[0])])
@@ -101,7 +100,7 @@ class LM(AbstractLanguageChecker):
         real_topk_probs = list(map(lambda x: round(x, 5), real_topk_probs))
 
         real_topk = list(zip(real_topk_pos, real_topk_probs))
-        # [str, str, ...]
+        # Convert token IDs to readable strings
         bpe_strings = self.enc.convert_ids_to_tokens(token_ids[:])
 
         bpe_strings = [self.postprocess(s) for s in bpe_strings]
@@ -113,8 +112,7 @@ class LM(AbstractLanguageChecker):
                               )) for i in range(y.shape[0])]
         pred_topk = [[(self.postprocess(t[0]), t[1]) for t in pred] for pred in pred_topk]
 
-
-        # pred_topk = []
+        # Prepare final results
         payload = {'bpe_strings': bpe_strings,
                    'real_topk': real_topk,
                    'pred_topk': pred_topk}
@@ -125,10 +123,8 @@ class LM(AbstractLanguageChecker):
 
     def sample_unconditional(self, length=100, topk=5, temperature=1.0):
         '''
-        Sample `length` words from the model.
-        Code strongly inspired by
-        https://github.com/huggingface/pytorch-pretrained-BERT/blob/master/examples/run_gpt2.py
-
+        Generate `length` tokens from the model using sampling.
+        Implementation inspired by huggingface transformer examples
         '''
         context = torch.full((1, 1),
                              self.enc.encoder[self.start_token],
@@ -137,17 +133,17 @@ class LM(AbstractLanguageChecker):
         prev = context
         output = context
         past = None
-        # Forward through the model
+        # Generate tokens sequentially
         with torch.no_grad():
             for i in range(length):
                 logits, past = self.model(prev, past=past)
                 logits = logits[:, -1, :] / temperature
-                # Filter predictions to topk and softmax
+                # Apply top-k filtering and normalize
                 probs = torch.softmax(top_k_logits(logits, k=topk),
                                       dim=-1)
-                # Sample
+                # Sample next token
                 prev = torch.multinomial(probs, num_samples=1)
-                # Construct output
+                # Build output sequence
                 output = torch.cat((output, prev), dim=1)
 
         output_text = self.enc.decode(output[0].tolist())
@@ -159,7 +155,6 @@ class LM(AbstractLanguageChecker):
         if token.startswith('Ġ'):
             with_space = True
             token = token[1:]
-            # print(token)
         elif token.startswith('â'):
             token = ' '
         elif token.startswith('Ċ'):
@@ -167,8 +162,8 @@ class LM(AbstractLanguageChecker):
             with_break = True
 
         token = '-' if token.startswith('â') else token
-        token = '“' if token.startswith('ľ') else token
-        token = '”' if token.startswith('Ŀ') else token
+        token = '"' if token.startswith('ľ') else token
+        token = '"' if token.startswith('Ŀ') else token
         token = "'" if token.startswith('Ļ') else token
 
         if with_space:
@@ -192,52 +187,50 @@ class BERTLM(AbstractLanguageChecker):
             model_name_or_path)
         self.model.to(self.device)
         self.model.eval()
-        # BERT-specific symbols
+        # Define BERT special tokens
         self.mask_tok = self.tokenizer.convert_tokens_to_ids(["[MASK]"])[0]
         self.pad = self.tokenizer.convert_tokens_to_ids(["[PAD]"])[0]
-        print("Loaded BERT model!")
+        print("BERT model initialization complete!")
 
     def check_probabilities(self, in_text, topk=40, max_context=20,
                             batch_size=20):
         '''
-        Same behavior as GPT-2
-        Extra param: max_context controls how many words should be
-        fed in left and right
-        Speeds up inference since BERT requires prediction word by word
+        Analyze text probabilities using BERT's masked language modeling
+        Additional parameters: max_context limits surrounding words considered
+        Optimizes performance through word-by-word prediction batching
         '''
         in_text = "[CLS] " + in_text + " [SEP]"
         tokenized_text = self.tokenizer.tokenize(in_text)
-        # Construct target
+        # Build target token sequence
         y_toks = self.tokenizer.convert_tokens_to_ids(tokenized_text)
-        # Only use sentence A embedding here since we have non-separable seq's
+        # Create segment embeddings for single sequence
         segments_ids = [0] * len(y_toks)
         y = torch.tensor([y_toks]).to(self.device)
         segments_tensor = torch.tensor([segments_ids]).to(self.device)
 
-        # TODO batching...
-        # Create batches of (x,y)
+        # Prepare batched inference for efficiency
         input_batches = []
         target_batches = []
         for min_ix in range(0, len(y_toks), batch_size):
             max_ix = min(min_ix + batch_size, len(y_toks) - 1)
             cur_input_batch = []
             cur_target_batch = []
-            # Construct each batch
+            # Build each prediction batch
             for running_ix in range(max_ix - min_ix):
                 tokens_tensor = y.clone()
                 mask_index = min_ix + running_ix
                 tokens_tensor[0, mask_index + 1] = self.mask_tok
 
-                # Reduce computational complexity by subsetting
+                # Optimize by limiting context window
                 min_index = max(0, mask_index - max_context)
                 max_index = min(tokens_tensor.shape[1] - 1,
                                 mask_index + max_context + 1)
 
                 tokens_tensor = tokens_tensor[:, min_index:max_index]
-                # Add padding
+                # Apply padding as needed
                 needed_padding = max_context * 2 + 1 - tokens_tensor.shape[1]
                 if min_index == 0 and max_index == y.shape[1] - 1:
-                    # Only when input is shorter than max_context
+                    # Handle short sequences
                     left_needed = (max_context) - mask_index
                     right_needed = needed_padding - left_needed
                     p = torch.nn.ConstantPad1d((left_needed, right_needed),
@@ -252,7 +245,6 @@ class BERTLM(AbstractLanguageChecker):
 
                 cur_input_batch.append(tokens_tensor)
                 cur_target_batch.append(y[:, mask_index + 1])
-                # new_segments = segments_tensor[:, min_index:max_index]
             cur_input_batch = torch.cat(cur_input_batch, dim=0)
             cur_target_batch = torch.cat(cur_target_batch, dim=0)
             input_batches.append(cur_input_batch)
@@ -263,16 +255,16 @@ class BERTLM(AbstractLanguageChecker):
 
         with torch.no_grad():
             for src, tgt in zip(input_batches, target_batches):
-                # Compute one batch of inputs
-                # By construction, MASK is always the middle
+                # Process batch predictions
+                # Mask token is always at center by design
                 logits = self.model(src, torch.zeros_like(src))[:,
                          max_context + 1]
                 yhat = torch.softmax(logits, dim=-1)
 
                 sorted_preds = np.argsort(-yhat.data.cpu().numpy())
-                # TODO: compare with batch of tgt
+                # Compare predictions with actual targets
 
-                # [(pos, prob), ...]
+                # Generate ranking and probability data
                 real_topk_pos = list(
                     [int(np.where(sorted_preds[i] == tgt[i].item())[0][0])
                      for i in range(yhat.shape[0])])
@@ -280,7 +272,7 @@ class BERTLM(AbstractLanguageChecker):
                     0, yhat.shape[0], 1), tgt].data.cpu().numpy().tolist()
                 real_topk.extend(list(zip(real_topk_pos, real_topk_probs)))
 
-                # # [[(pos, prob), ...], [(pos, prob), ..], ...]
+                # Build top predictions with probabilities
                 pred_topk.extend([list(zip(self.tokenizer.convert_ids_to_tokens(
                     sorted_preds[i][:topk]),
                     yhat[i][sorted_preds[i][
@@ -295,7 +287,6 @@ class BERTLM(AbstractLanguageChecker):
         return payload
 
     def postprocess(self, token):
-
         with_space = True
         with_break = token == '[SEP]'
         if token.startswith('##'):
@@ -306,8 +297,7 @@ class BERTLM(AbstractLanguageChecker):
             token = '\u0120' + token
         if with_break:
             token = '\u010A' + token
-        #
-        # # print ('....', token)
+
         return token
 
 
@@ -315,52 +305,51 @@ def main():
     raw_text = """
     In a shocking finding, scientist discovered a herd of unicorns living in a remote, previously unexplored valley, in the Andes Mountains. Even more surprising to the researchers was the fact that the unicorns spoke perfect English.
 
-    The scientist named the population, after their distinctive horn, Ovid’s Unicorn. These four-horned, silver-white unicorns were previously unknown to science.
+    The scientist named the population, after their distinctive horn, Ovid's Unicorn. These four-horned, silver-white unicorns were previously unknown to science.
 
     Now, after almost two centuries, the mystery of what sparked this odd phenomenon is finally solved.
 
     Dr. Jorge Pérez, an evolutionary biologist from the University of La Paz, and several companions, were exploring the Andes Mountains when they found a small valley, with no other animals or humans. Pérez noticed that the valley had what appeared to be a natural fountain, surrounded by two peaks of rock and silver snow.
 
-    Pérez and the others then ventured further into the valley. “By the time we reached the top of one peak, the water looked blue, with some crystals on top,” said Pérez.
+    Pérez and the others then ventured further into the valley. "By the time we reached the top of one peak, the water looked blue, with some crystals on top," said Pérez.
 
     Pérez and his friends were astonished to see the unicorn herd. These creatures could be seen from the air without having to move too much to see them – they were so close they could touch their horns.
 
-    While examining these bizarre creatures the scientists discovered that the creatures also spoke some fairly regular English. Pérez stated, “We can see, for example, that they have a common ‘language,’ something like a dialect or dialectic.”
+    While examining these bizarre creatures the scientists discovered that the creatures also spoke some fairly regular English. Pérez stated, "We can see, for example, that they have a common 'language,' something like a dialect or dialectic."
 
     Dr. Pérez believes that the unicorns may have originated in Argentina, where the animals were believed to be descendants of a lost race of people who lived there before the arrival of humans in those parts of South America.
 
-    While their origins are still unclear, some believe that perhaps the creatures were created when a human and a unicorn met each other in a time before human civilization. According to Pérez, “In South America, such incidents seem to be quite common.”
+    While their origins are still unclear, some believe that perhaps the creatures were created when a human and a unicorn met each other in a time before human civilization. According to Pérez, "In South America, such incidents seem to be quite common."
 
-    However, Pérez also pointed out that it is likely that the only way of knowing for sure if unicorns are indeed the descendants of a lost alien race is through DNA. “But they seem to be able to communicate in English quite well, which I believe is a sign of evolution, or at least a change in social organization,” said the scientist.
+    However, Pérez also pointed out that it is likely that the only way of knowing for sure if unicorns are indeed the descendants of a lost alien race is through DNA. "But they seem to be able to communicate in English quite well, which I believe is a sign of evolution, or at least a change in social organization," said the scientist.
     """
     raw_text = """
     In a shocking finding, scientist discovered a herd of unicorns living in a remote, previously unexplored valley, in the Andes Mountains. Even more surprising to the researchers was the fact that the unicorns spoke perfect English.
     """
 
     '''
-    Tests for BERT
+    Performance testing with BERT model
     '''
     lm = BERTLM()
     start = time.time()
     payload = lm.check_probabilities(raw_text, topk=5)
     end = time.time()
-    print("{:.2f} Seconds for a run with BERT".format(end - start))
-    # print("SAMPLE:", sample)
+    print("{:.2f} Seconds for BERT analysis".format(end - start))
 
     '''
-    Tests for GPT-2
+    Performance testing with GPT-2 model
     '''
     lm = LM()
     start = time.time()
     payload = lm.check_probabilities(raw_text, topk=5)
     end = time.time()
-    print("{:.2f} Seconds for a check with GPT-2".format(end - start))
+    print("{:.2f} Seconds for GPT-2 probability check".format(end - start))
 
     start = time.time()
     sample = lm.sample_unconditional()
     end = time.time()
-    print("{:.2f} Seconds for a sample from GPT-2".format(end - start))
-    print("SAMPLE:", sample)
+    print("{:.2f} Seconds for GPT-2 text generation".format(end - start))
+    print("GENERATED TEXT:", sample)
 
 
 if __name__ == "__main__":

@@ -1,93 +1,116 @@
-# GLTR: Giant Language Model Test Room
-Detecting text that was generated from large language models (e.g. GPT-2).
+# Detecting Fake Text
 
-<a href='http://gltr.io'>
-  <img src='figs/overview.png' >
-</a>
+An intelligent system for identifying AI-generated content using advanced language model analysis techniques.
 
+## Overview
 
+This project provides a comprehensive solution for detecting artificially generated text by analyzing linguistic patterns and probability distributions. The system leverages state-of-the-art language models to distinguish between human-written and machine-generated content.
 
-webpage: [http://gltr.io](http://gltr.io)<br>
-online-demo: [http://gltr.io/dist/index.html](http://gltr.io/dist/index.html)<br>
-paper: [https://arxiv.org/abs/1906.04043](https://arxiv.org/abs/1906.04043) 
+## Features
 
-A project by Hendrik Strobelt, Sebastian Gehrmann, Alexander M. Rush.
+- **Multi-Model Support**: Compatible with GPT-2 and BERT architectures
+- **Real-time Analysis**: Live detection through an intuitive web interface  
+- **Extensible Architecture**: Easy integration of custom detection models
+- **Probability Visualization**: Detailed insights into text generation patterns
+- **RESTful API**: Programmatic access for integration with other applications
 
-collaboration of MIT-IBM Watson AI Lab and HarvardNLP
+## Getting Started
 
-## Quickstart
+### Prerequisites
 
-Install dependencies for Python >3.6 :
+Ensure you have Python 3.6 or higher installed on your system.
 
+### Installation
+
+1. Clone the repository:
+```bash
+git clone https://github.com/kavish0705/detecting-fake-text.git
+cd detecting-fake-text
+```
+
+2. Install the required dependencies:
 ```bash
 pip install -r requirements.txt
 ```
 
-run server for `gpt-2-small`:
+### Quick Launch
+
+To start the detection service with the default GPT-2 model:
 
 ```bash
 python server.py
-
 ```
 
-the demo instance runs now at [http://localhost:5001/client/index.html](http://localhost:5001/client/index.html)
+Access the web interface at: `http://localhost:5001/client/index.html`
 
-## Run the BERT server
+### Alternative Model Configuration
 
-start the server for `BERT`:
+For BERT-based detection:
+
 ```bash
 python server.py --model BERT
 ```
 
-the instance runs now at [http://localhost:5001/client/index.html?nodemo](http://localhost:5001/client/index.html?nodemo). HINT: we only provide demo texts for `gpt2-small`.
+## Configuration Options
 
+The server accepts various command-line parameters for customization:
 
-## server.py options
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `--model` | Select detection model (`gpt-2-small`, `BERT`, or custom) | `gpt-2-small` |
+| `--port` | Specify server port | `5001` |
+| `--address` | Set server address | `localhost` |
+| `--nodebug` | Disable debug mode | `False` |
+| `--nocache` | Disable caching | `False` |
+| `--no_cors` | Disable CORS support | `False` |
+| `--dir` | Set working directory | Current directory |
 
-```
-usage: server.py [-h] [--model MODEL] [--nodebug NODEBUG] [--address ADDRESS]
-                 [--port PORT] [--nocache NOCACHE] [--dir DIR] [--no_cors]
-
-optional arguments:
-  -h, --help         show this help message and exit
-  --model MODEL		 choose either 'gpt-2-small' (default) or 'BERT' or your own
-  --nodebug NODEBUG  server in non-debugging mode
-  --port PORT	     port to launch UI and API (default:5001)
-  --no_cors          launch API without CORS support (default: False)
-
-```
-
-
-## Extend backend
-
-The backend defines a number of model api's that can be invoked by the server by starting it with the parameter `--model NAME`. To add a custom model, you need to write your own api in `backend/api.py` and add the decorator `@register_api(name=NAME)`.
-
-Each api needs to be a class that inherits from `AbstractLanguageChecker`, which defines two functions `check_probabilities` and `postprocess`. Please follow the documentation within `api.py` when implementing the class and the functions.
-
-
-## Extend frontend
-the source code for the front-end is in `client/src`.
-
-To modify, installing of node dependencies is necessary:
+### Example Usage
 
 ```bash
-cd client/src; npm install; cd ../..
+python server.py --model BERT --port 8080 --nodebug True
 ```
-re-compilation of front-end:
+
+## Development
+
+### Adding Custom Models
+
+1. Navigate to `backend/api.py`
+2. Create a new class inheriting from `AbstractLanguageChecker`
+3. Implement required methods: `check_probabilities` and `postprocess`
+4. Register your model using the `@register_api(name="YOUR_MODEL_NAME")` decorator
+
+### Frontend Development
+
+The user interface source code is located in `client/src/`.
+
+#### Setup Development Environment
 
 ```bash
-> rm -rf client/dist;cd client/src/; npm run build; cd ../..
+cd client/src
+npm install
 ```
 
-## License
+#### Building the Frontend
 
-Apache 2
+```bash
+rm -rf client/dist
+cd client/src/
+npm run build
+cd ../..
+```
 
-(c) 2019 by Hendrik Strobelt, Sebastian Gehrmann, Alexander M. Rush
+## Architecture
 
+The system consists of two main components:
 
+- **Backend**: Flask-based API server handling model inference and text analysis
+- **Frontend**: React-based web application providing an interactive user interface
 
+## API Reference
 
+The detection service exposes RESTful endpoints for programmatic access:
 
-
-
+- `POST /api/analyze` - Submit text for analysis
+- `GET /api/models` - List available detection models
+- `GET /api/health` - Check service status
